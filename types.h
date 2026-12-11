@@ -1,4 +1,3 @@
-
 #ifndef types_h
 #define types_h
 
@@ -13,7 +12,9 @@
 #define GPS_SATELLITES_UNKNOWN UINT8_MAX
 
 // Jonathan
-
+#define FIX_NONE     0
+#define FIX_VALID    1
+#define FIX_TIMEOUT  2
 
 // Faiz
 
