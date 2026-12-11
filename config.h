@@ -1,7 +1,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-/* Shared configuration. Distances: metres; speeds: metres/second. */
+//konfigurasi
 #define GPS_RX_PIN              4
 #define GPS_TX_PIN              3  /* Not connected to GPS RX. */
 #define GPS_BAUD_RATE           9600UL
@@ -12,7 +12,14 @@
 #define GPS_RMC_WAIT_MS         250UL /* Prefer GGA metadata when available. */
 #define GPS_READ_BUDGET         32U
 
-/* 0 = physical GPS; 1 = NMEA injected by PC via USB Serial. */
+// Jonathan Filter
+#define FILTER_REFERENCE_LATITUDE_E6      (-6891500L)
+#define FILTER_REFERENCE_LONGITUDE_E6     (107610700L)
+#define FILTER_LONGITUDE_SCALE_PERMILLE   993L
+#define FILTER_MAX_SPEED_MPS              8L
+#define FILTER_WINDOW_SIZE                5U
+#define FILTER_MAX_CONSECUTIVE_REJECTS    3U
+
 #ifndef GPS_INPUT_SYNTHETIC
 #define GPS_INPUT_SYNTHETIC     0
 #endif
