@@ -55,6 +55,7 @@ typedef struct {
     int32_t log_filtered_latitude, log_filtered_longitude;
     uint8_t fix_status;
     uint8_t rejected;
+    uint8_t filter_valid;
     uint8_t area_id;
     uint8_t geo_status;
     uint8_t warning;
