@@ -19,7 +19,6 @@
 #define FILTER_MAX_SPEED_MPS              8L
 #define FILTER_WINDOW_SIZE                5U
 #define FILTER_MAX_CONSECUTIVE_REJECTS    3U
-#define LOGGER_LINE_SIZE 96U
 
 #ifndef GPS_INPUT_SYNTHETIC
 #define GPS_INPUT_SYNTHETIC     0

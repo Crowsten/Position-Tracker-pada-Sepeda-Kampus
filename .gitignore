@@ -1,3 +1,13 @@
 *.exe
 .vscode/
 *.pdf
+
+build/
+__pycache__/
+*.pyc
+*.elf
+*.hex
+*.o
+*.exe
+.vscode/
+pc/generated/
