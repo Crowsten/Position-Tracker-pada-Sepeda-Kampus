@@ -18,14 +18,12 @@ static void feed(menu_t *m, geofence_t *f, const char *text)
     while (*text != '\0') menu_feed(m, *text++, f, silent);
 }
 
-/* Feed n samples, one per second */
 static void run(geofence_t *f, int32_t lat, bool valid, int n, uint32_t *t, geo_status_t *s)
 {
-    gps_filtered_t pos = {0};
-    pos.lat_e6 = lat;
-    pos.lon_e6 = 107610200L;
-    pos.valid = valid;
-    while (n-- > 0) { *t += 1000; geofence_update(f, &pos, *t, s); }
+    while (n-- > 0) {
+        *t += 1000UL;
+        geofence_update_state(f, lat, 107610200L, valid, *t, s);
+    }
 }
 
 int main(void)
@@ -56,11 +54,11 @@ int main(void)
     geofence_locate(1, IN, 107610200L, &inside, &d);
     check("titik di dalam", inside);
     geofence_locate(1, OUT, 107610200L, &inside, &d);
-    check("titik di luar (jarak sekitar 83 m)", !inside && d > 75 && d < 90);
+    check("titik di luar (jarak sekitar 83 m)", !inside && d > 75.0f && d < 90.0f);
     geofence_locate(1, IN, 0, &inside, &d);
     check("titik sangat jauh di barat", !inside);
 
-    geofence_init(&f);
+    geofence_init_state(&f);
     run(&f, IN, true, 3, &t, &s);
     check("konfirmasi di dalam", s.state == GEO_INSIDE && !s.warning);
     run(&f, OUT, true, GEO_CONFIRM_OUT - 1, &t, &s);

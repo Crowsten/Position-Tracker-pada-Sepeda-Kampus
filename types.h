@@ -17,6 +17,11 @@
 #define FIX_TIMEOUT  2
 
 // Faiz
+typedef enum {
+    GEO_UNKNOWN = 0,
+    GEO_INSIDE  = 1,
+    GEO_OUTSIDE = 2
+} geo_state_t;
 
 
 // bagian struct
@@ -64,6 +69,24 @@ typedef struct {
 
 
 // Faiz
+typedef struct {
+    int32_t lat_e6;
+    int32_t lon_e6;
+} geo_point_t;
 
+typedef struct {
+    uint8_t area_id;     /* 1..GEO_AREA_COUNT */
+    uint8_t state;       /* geo_state_t, terkonfirmasi */
+    bool    warning;
+    bool    emergency;
+    float   distance_m;  /* jarak ke batas pada sampel valid terakhir, -1 jika belum ada */
+} geo_status_t;
+
+typedef struct {
+    geo_status_t status;
+    uint8_t      out_count;
+    uint8_t      in_count;
+    uint32_t     outside_since_ms;
+} geofence_t;
 
 #endif

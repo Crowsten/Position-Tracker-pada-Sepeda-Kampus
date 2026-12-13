@@ -2,10 +2,13 @@
 #include <string.h>
 #include "geofence.h"
 #include "geofence_areas.h"
+#include "filter.h"
+
+static geofence_t active_fence;
 
 static void load_area(uint8_t area_id, geo_area_t *area)
 {
-    memcpy_P(area, &GEO_AREAS[area_id - 1], sizeof(*area));
+    memcpy_P(area, &GEO_AREAS[area_id - 1U], sizeof(*area));
 }
 
 static void load_point(const geo_point_t *src, geo_point_t *dst)
@@ -17,6 +20,9 @@ static void load_point(const geo_point_t *src, geo_point_t *dst)
 void geofence_get_info(uint8_t area_id, char name[GEO_NAME_LEN], uint8_t *count)
 {
     geo_area_t area;
+    if (area_id < 1U || area_id > GEO_AREA_COUNT || name == 0 || count == 0) {
+        return;
+    }
     load_area(area_id, &area);
     memcpy(name, area.name, GEO_NAME_LEN);
     *count = area.count;
@@ -25,11 +31,16 @@ void geofence_get_info(uint8_t area_id, char name[GEO_NAME_LEN], uint8_t *count)
 void geofence_get_vertex(uint8_t area_id, uint8_t index, geo_point_t *point)
 {
     geo_area_t area;
+    if (area_id < 1U || area_id > GEO_AREA_COUNT || point == 0) {
+        return;
+    }
     load_area(area_id, &area);
+    if (index >= area.count) {
+        return;
+    }
     load_point(&area.points[index], point);
 }
 
-/* Squared distance (m^2) from point p to segment a-b, local flat projection */
 static void segment_distance_sq(const geo_point_t *p, const geo_point_t *a,
                                 const geo_point_t *b, float *dist_sq)
 {
@@ -50,7 +61,6 @@ static void segment_distance_sq(const geo_point_t *p, const geo_point_t *a,
     *dist_sq = ax * ax + ay * ay;
 }
 
-/* Ray casting (ray towards east) plus distance to the nearest edge */
 void geofence_locate(uint8_t area_id, int32_t lat_e6, int32_t lon_e6,
                      bool *inside, float *distance_m)
 {
@@ -61,8 +71,17 @@ void geofence_locate(uint8_t area_id, int32_t lat_e6, int32_t lon_e6,
     bool odd = false;
     uint8_t i;
 
+    if (inside == 0 || distance_m == 0) {
+        return;
+    }
+    if (area_id < 1U || area_id > GEO_AREA_COUNT) {
+        *inside = false;
+        *distance_m = -1.0f;
+        return;
+    }
+
     load_area(area_id, &area);
-    load_point(&area.points[area.count - 1], &a);
+    load_point(&area.points[area.count - 1U], &a);
 
     for (i = 0; i < area.count; i++, a = b) {
         load_point(&area.points[i], &b);
@@ -70,7 +89,6 @@ void geofence_locate(uint8_t area_id, int32_t lat_e6, int32_t lon_e6,
         segment_distance_sq(&p, &a, &b, &d);
         if (best < 0.0f || d < best) best = d;
 
-        /* Multiply only when p is within the edge's range: no int32 overflow */
         if ((a.lat_e6 > p.lat_e6) != (b.lat_e6 > p.lat_e6)) {
             if (p.lon_e6 < a.lon_e6 && p.lon_e6 < b.lon_e6) {
                 odd = !odd;
@@ -95,30 +113,39 @@ static void reset_state(geofence_t *fence, uint8_t area_id)
     fence->status.distance_m = -1.0f;
 }
 
-void geofence_init(geofence_t *fence)
+void geofence_init_state(geofence_t *fence)
 {
-    reset_state(fence, GEO_DEFAULT_AREA);
+    if (fence != 0) {
+        reset_state(fence, GEO_DEFAULT_AREA);
+    }
 }
 
-void geofence_set_area(geofence_t *fence, uint8_t area_id, bool *ok)
+void geofence_set_area_state(geofence_t *fence, uint8_t area_id, bool *ok)
 {
-    *ok = (area_id >= 1 && area_id <= GEO_AREA_COUNT);
-    if (*ok && area_id != fence->status.area_id) {
+    bool valid_id = (area_id >= 1U && area_id <= GEO_AREA_COUNT);
+    if (ok != 0) {
+        *ok = valid_id;
+    }
+    if (fence != 0 && valid_id && area_id != fence->status.area_id) {
         reset_state(fence, area_id);
     }
 }
 
-void geofence_update(geofence_t *fence, const gps_filtered_t *pos,
-                     uint32_t now_ms, geo_status_t *out)
+void geofence_update_state(geofence_t *fence, int32_t lat_e6, int32_t lon_e6,
+                           bool valid, uint32_t now_ms, geo_status_t *out)
 {
-    geo_status_t *s = &fence->status;
+    geo_status_t *s;
     bool inside;
 
-    if (pos->valid) {
-        geofence_locate(s->area_id, pos->lat_e6, pos->lon_e6,
-                        &inside, &s->distance_m);
+    if (fence == 0) {
+        return;
+    }
+    s = &fence->status;
 
-        if (s->distance_m <= GEO_MARGIN_M) {      /* ambiguous: hold state */
+    if (valid) {
+        geofence_locate(s->area_id, lat_e6, lon_e6, &inside, &s->distance_m);
+
+        if (s->distance_m <= GEO_MARGIN_M) {
             fence->in_count = 0;
             fence->out_count = 0;
         } else if (inside) {
@@ -138,15 +165,54 @@ void geofence_update(geofence_t *fence, const gps_filtered_t *pos,
                 fence->outside_since_ms = now_ms;
             }
         }
-    } else {                                      /* samples must be consecutive */
+    } else {
         fence->in_count = 0;
         fence->out_count = 0;
     }
 
-    /* Keeps running without a fix: losing GPS must not cancel an alarm */
     if (s->state == GEO_OUTSIDE &&
         (uint32_t)(now_ms - fence->outside_since_ms) >= GEO_EMERGENCY_MS) {
         s->emergency = true;
     }
-    *out = *s;
+
+    if (out != 0) {
+        *out = *s;
+    }
+}
+
+void geofence_init(void)
+{
+    geofence_init_state(&active_fence);
+}
+
+void geofence_set_area(uint8_t area_id, bool *ok)
+{
+    geofence_set_area_state(&active_fence, area_id, ok);
+}
+
+void geofence_update(const gps_raw_t *raw)
+{
+    filter_t filtered;
+    bool pos_valid;
+
+    if (raw == 0) {
+        return;
+    }
+
+    filter_get_result(&filtered);
+    pos_valid = (filtered.valid != 0U) && raw->has_fix && !raw->is_timeout;
+
+    geofence_update_state(&active_fence,
+                          filtered.latitude_filtered,
+                          filtered.longitude_filtered,
+                          pos_valid,
+                          raw->timestamp_ms,
+                          0);
+}
+
+void geofence_get_status(geo_status_t *output)
+{
+    if (output != 0) {
+        *output = active_fence.status;
+    }
 }
