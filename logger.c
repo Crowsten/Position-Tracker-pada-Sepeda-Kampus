@@ -1,5 +1,6 @@
 #include "logger.h"
 #include "filter.h"
+#include "geofence.h"
 #include "config.h"
 
 static char line_buffer[LOGGER_LINE_SIZE];
@@ -50,6 +51,7 @@ void logger_init(void (*output_line)(const char *line))
 void logger_write(const gps_raw_t *raw)
 {
     filter_t filter_result;
+    geo_status_t geo_status;
     logging_t record;
 
     if (raw == 0 || output_line_callback == 0) {
@@ -57,8 +59,8 @@ void logger_write(const gps_raw_t *raw)
     }
 
     filter_get_result(&filter_result);
+    geofence_get_status(&geo_status);
 
-    //record log
     record.time_ms = raw->timestamp_ms;
     record.raw_latitude = raw->latitude_e6;
     record.raw_longitude = raw->longitude_e6;
@@ -75,13 +77,11 @@ void logger_write(const gps_raw_t *raw)
     record.rejected = filter_result.rejected;
     record.filter_valid = filter_result.valid;
 
-    // Tunggu faiz
-    record.area_id = 0;
-    record.geo_status = 0;
-    record.warning = 0;
-    record.emergency = 0;
+    record.area_id = geo_status.area_id;
+    record.geo_status = geo_status.state;
+    record.warning = geo_status.warning ? 1U : 0U;
+    record.emergency = geo_status.emergency ? 1U : 0U;
 
-    /* Susun satu baris CSV. */
     line_length = 0;
     append_character('B');
     append_character(',');
