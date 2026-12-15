@@ -7,7 +7,7 @@
 
 // Mengubah teks menjadi angka bulat. Teks kosong -> is_present = 0.
 // is_ok = 0 jika bukan angka atau ada sisa karakter.
-static void parse_integer(const char *text, long *value, int *is_present, int *is_ok)
+static void parse_integer(const char *text, long long *value, int *is_present, int *is_ok)
 {
     char *end_pointer = 0;
 
@@ -19,7 +19,7 @@ static void parse_integer(const char *text, long *value, int *is_present, int *i
     }
 
     *is_present = 1;
-    *value = strtol(text, &end_pointer, 10);
+    *value = strtoll(text, &end_pointer, 10);
     if (end_pointer == text || *end_pointer != '\0') {
         *is_ok = 0;
     }
@@ -32,7 +32,7 @@ void log_parse_fields(const char *line_fields, log_row_t *row, int *is_valid)
     size_t length;
     size_t index;
     int field_count = 1;
-    long value[LOG_ROW_FIELD_COUNT];
+    long long value[LOG_ROW_FIELD_COUNT];  // long di MinGW hanya 32 bit, time_ms butuh sampai 2^32 - 1
     int present[LOG_ROW_FIELD_COUNT];
     int ok;
     int field_index;
@@ -91,7 +91,7 @@ void log_parse_fields(const char *line_fields, log_row_t *row, int *is_valid)
     }
 
     // Pemeriksaan rentang nilai.
-    if (value[0] < 0 || value[0] > 4294967295L) {
+    if (value[0] < 0 || value[0] > 4294967295LL) {
         return;
     }
     if (present[1] && (value[1] < -90000000L || value[1] > 90000000L ||

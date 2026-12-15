@@ -54,7 +54,7 @@ void serial_open(const char *port_name, unsigned long baud_rate, serial_port_t *
 
         // Awalan \\.\ diperlukan agar COM10 ke atas juga bisa dibuka.
         snprintf(device_path, sizeof(device_path), "\\\\.\\%s", port_name);
-        port->handle = CreateFileA(device_path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        port->handle = CreateFileA(device_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
         if (port->handle == INVALID_HANDLE_VALUE) {
             return;
         }
@@ -69,6 +69,19 @@ void serial_open(const char *port_name, unsigned long baud_rate, serial_port_t *
         settings.ByteSize = 8;
         settings.Parity = NOPARITY;
         settings.StopBits = ONESTOPBIT;
+        // GetCommState mewarisi pengaturan program lain (flow control, DSR sensitivity)
+        // yang bisa menahan atau membuang data. Set eksplisit: tanpa flow control, DTR/RTS aktif.
+        settings.fBinary = TRUE;
+        settings.fParity = FALSE;
+        settings.fOutxCtsFlow = FALSE;
+        settings.fOutxDsrFlow = FALSE;
+        settings.fDtrControl = DTR_CONTROL_ENABLE;
+        settings.fDsrSensitivity = FALSE;
+        settings.fOutX = FALSE;
+        settings.fInX = FALSE;
+        settings.fNull = FALSE;
+        settings.fRtsControl = RTS_CONTROL_ENABLE;
+        settings.fAbortOnError = FALSE;
         if (!SetCommState(port->handle, &settings)) {
             CloseHandle(port->handle);
             return;
@@ -99,7 +112,7 @@ void serial_open(const char *port_name, unsigned long baud_rate, serial_port_t *
         default:       return;
         }
 
-        port->file_descriptor = open(port_name, O_RDONLY | O_NOCTTY);
+        port->file_descriptor = open(port_name, O_RDWR | O_NOCTTY);
         if (port->file_descriptor < 0) {
             return;
         }
@@ -173,6 +186,35 @@ void serial_read_line(serial_port_t *port, char *line, size_t line_size, int *st
             port->pending_length++;
         }
     }
+}
+
+void serial_write_text(serial_port_t *port, const char *text, int *is_ok)
+{
+    size_t length = strlen(text);
+
+    *is_ok = 0;
+    if (!port->is_open) {
+        return;
+    }
+#ifdef _WIN32
+    {
+        DWORD written = 0;
+
+        if (!WriteFile(port->handle, text, (DWORD)length, &written, NULL) ||
+            written != (DWORD)length) {
+            return;
+        }
+    }
+#else
+    {
+        ssize_t written = write(port->file_descriptor, text, length);
+
+        if (written < 0 || (size_t)written != length) {
+            return;
+        }
+    }
+#endif
+    *is_ok = 1;
 }
 
 void serial_close(serial_port_t *port)

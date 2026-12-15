@@ -35,6 +35,10 @@ void serial_open(const char *port_name, unsigned long baud_rate, serial_port_t *
 // status = SERIAL_LINE_READY, SERIAL_TIMEOUT (belum ada baris lengkap), atau SERIAL_ERROR.
 void serial_read_line(serial_port_t *port, char *line, size_t line_size, int *status);
 
+// Mengirim teks ke Arduino, misalnya "3\n" untuk memilih area lewat menu.
+// Catatan: membuka port me-reset Arduino, jadi kirim setelah Arduino selesai boot.
+void serial_write_text(serial_port_t *port, const char *text, int *is_ok);
+
 void serial_close(serial_port_t *port);
 
 #endif

@@ -1,8 +1,13 @@
 // Program PC untuk Anggota B.
 //
-//   pc_logger --port COM3 --out data.csv [--seconds 300]   baca dari Arduino lewat Serial
+//   pc_logger --port COM3 --out data.csv [--seconds 300] [--area N]
+//                                  baca dari Arduino lewat Serial
+//                                  (--area N memilih area geofence 1-10 lewat menu Arduino)
 //   pc_logger --replay rekaman.txt --out data.csv          putar ulang rekaman teks
 //   pc_logger --stats data.csv                             hitung statistik dari CSV tersimpan
+//
+// Saat merekam (Windows): tekan tombol apa saja untuk memberi PENANDA, misalnya tepat saat
+// melintasi batas area. time_ms baris terakhir dicetak, untuk dipakai eval_crossing.
 //
 // Baris yang diterima: "B,time_ms,raw_lat_e6,...". Baris lain (diawali "#" atau "A,") diabaikan.
 #include <signal.h>
@@ -11,12 +16,18 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
+#include <conio.h>
+#endif
+
 #include "log_row.h"
 #include "log_stats.h"
 #include "serial_port.h"
 
 #define LINE_SIZE 256
+#define MARKER_MAX 32
 #define SERIAL_BAUD_RATE 115200UL
+#define AREA_ID_MAX 10               // sama dengan GEO_AREA_COUNT di config.h
 
 static const char *CSV_HEADER =
     "time_ms,raw_lat_e6,raw_lon_e6,filt_lat_e6,filt_lon_e6,"
@@ -34,7 +45,7 @@ static void print_usage(void)
 {
     fprintf(stderr,
             "Pemakaian:\n"
-            "  pc_logger --port COM3 --out data.csv [--seconds N]\n"
+            "  pc_logger --port COM3 --out data.csv [--seconds N] [--area N]\n"
             "  pc_logger --replay rekaman.txt --out data.csv\n"
             "  pc_logger --stats data.csv\n");
 }
@@ -111,9 +122,25 @@ static void run_stats_mode(const char *csv_path)
     log_stats_free(&stats);
 }
 
+// Memilih area geofence lewat menu Arduino: kirim "N" lalu Enter.
+// Aman dikirim walau Arduino tidak ter-reset, karena memilih area yang sama tidak berbahaya.
+static void send_area_command(serial_port_t *port, int area_id)
+{
+    char command[16];
+    int is_ok;
+
+    snprintf(command, sizeof(command), "%d\n", area_id);
+    serial_write_text(port, command, &is_ok);
+    if (is_ok) {
+        fprintf(stderr, "\nMemilih area %d di Arduino.\n", area_id);
+    } else {
+        fprintf(stderr, "\nGagal mengirim pilihan area ke Arduino.\n");
+    }
+}
+
 // Mode serial dan replay: satu kode, sumber baris berbeda.
 static void run_capture_mode(const char *port_name, const char *replay_path,
-                             const char *output_path, long duration_seconds)
+                             const char *output_path, long duration_seconds, int area_id)
 {
     serial_port_t port;
     FILE *replay_file = 0;
@@ -125,6 +152,14 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
     size_t bad_line_count = 0;
     size_t ignored_line_count = 0;
     time_t start_time;
+    // Mode serial: tunggu baris boot Arduino dulu, karena baris di buffer USB
+    // sebelum reset berasal dari sesi lama. Mode replay langsung merekam.
+    int boot_was_seen = (port_name == 0);
+    size_t stale_line_count = 0;
+    char last_fields[LINE_SIZE] = "";
+    char markers[MARKER_MAX][LINE_SIZE];
+    int marker_count = 0;
+    int marker_index;
 
     output_file = fopen(output_path, "w");
     if (output_file == 0) {
@@ -141,6 +176,7 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
             return;
         }
         fprintf(stderr, "Membaca dari %s. Tekan Ctrl+C untuk berhenti.\n", port_name);
+        fprintf(stderr, "Menunggu Arduino boot...\n");
     } else {
         replay_file = fopen(replay_path, "r");
         if (replay_file == 0) {
@@ -155,10 +191,27 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
     start_time = time(NULL);
 
     while (!stop_requested) {
+#ifdef _WIN32
+        // Penanda waktu melintas: dicek tiap putaran (paling lama 200 ms karena batas waktu baca port).
+        if (port_name != 0 && _kbhit()) {
+            // Buang semua tombol yang menumpuk (ditekan cepat atau ditahan): satu tekanan = satu penanda.
+            while (_kbhit()) {
+                (void)_getch();
+            }
+            if (last_fields[0] == '\0') {
+                fprintf(stderr, "\nPENANDA diabaikan: belum ada baris B.\n");
+            } else if (marker_count > 0 && strcmp(markers[marker_count - 1], last_fields) == 0) {
+                // Baris B yang sama sudah ditandai: abaikan tekanan ganda dalam 1 detik yang sama.
+            } else if (marker_count < MARKER_MAX) {
+                memcpy(markers[marker_count], last_fields, sizeof(last_fields));
+                marker_count++;
+                fprintf(stderr, "\nPENANDA %d: %s\n", marker_count, last_fields);
+            }
+        }
+#endif
         if (duration_seconds > 0 && (long)(time(NULL) - start_time) >= duration_seconds) {
             break;
         }
-
         if (port_name != 0) {
             serial_read_line(&port, line, sizeof(line), &status);
             if (status == SERIAL_TIMEOUT) {
@@ -175,8 +228,28 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
             trim_line_ending(line);
         }
 
+        // Baris "# B,time_ms,..." dicetak setup() setelah reset (GPS_Geofence.ino).
+        // shortcut: bila Arduino tidak ter-reset saat port dibuka, rekaman tidak pernah dimulai;
+        // tekan tombol reset sekali bila pesan "menunggu" tidak hilang.
+        if (!boot_was_seen) {
+            // strstr, bukan awalan: saat reset kadang ada byte sampah sebelum "#".
+            if (strstr(line, "# B,") != 0) {
+                boot_was_seen = 1;
+                fprintf(stderr, "Arduino selesai boot, mulai merekam.\n");
+                // Dikirim setelah boot: perintah yang dikirim saat Arduino reset akan hilang.
+                // Byte menunggu di buffer RX Arduino sampai loop() membaca menu.
+                if (area_id > 0) {
+                    send_area_command(&port, area_id);
+                }
+            } else {
+                stale_line_count++;
+            }
+            continue;
+        }
+
         if (strncmp(line, "B,", 2) == 0) {
             process_logger_line(line + 2, output_file, &stats, &bad_line_count, &is_ok);
+            snprintf(last_fields, sizeof(last_fields), "%s", line + 2);
             if (!is_ok) {
                 fprintf(stderr, "Memori tidak cukup.\n");
                 break;
@@ -186,6 +259,10 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
             }
         } else {
             ignored_line_count++;
+            // Tampilkan pesan Arduino (menu, "# Area aktif", peringatan) agar bisa dicek saat merekam.
+            if (port_name != 0 && line[0] == '#') {
+                fprintf(stderr, "\n[Arduino] %s\n", line);
+            }
         }
     }
 
@@ -201,7 +278,21 @@ static void run_capture_mode(const char *port_name, const char *replay_path,
     log_stats_print(&stats);
     printf("baris B rusak diabaikan  : %lu\n", (unsigned long)bad_line_count);
     printf("baris lain diabaikan     : %lu\n", (unsigned long)ignored_line_count);
+    if (port_name != 0) {
+        printf("baris sebelum boot dibuang: %lu\n", (unsigned long)stale_line_count);
+        if (!boot_was_seen) {
+            printf("PERINGATAN: baris boot Arduino tidak terlihat, tidak ada data direkam.\n");
+        }
+    }
+    printf("baris B tersimpan di CSV : %lu\n", (unsigned long)stats.total_rows);
     printf("CSV tersimpan di         : %s\n", output_path);
+    if (marker_count > 0) {
+        printf("\nPenanda (kolom pertama = time_ms untuk eval_crossing):\n");
+        printf("  %s\n", CSV_HEADER);
+    }
+    for (marker_index = 0; marker_index < marker_count; marker_index++) {
+        printf("  %d: %s\n", marker_index + 1, markers[marker_index]);
+    }
     log_stats_free(&stats);
 }
 
@@ -212,6 +303,8 @@ int main(int argc, char *argv[])
     const char *output_path = 0;
     const char *stats_path = 0;
     long duration_seconds = 0;
+    long area_id = 0;
+    int area_was_given = 0;
     int index;
 
     for (index = 1; index < argc; index++) {
@@ -225,16 +318,24 @@ int main(int argc, char *argv[])
             stats_path = argv[++index];
         } else if (strcmp(argv[index], "--seconds") == 0 && index + 1 < argc) {
             duration_seconds = strtol(argv[++index], 0, 10);
+        } else if (strcmp(argv[index], "--area") == 0 && index + 1 < argc) {
+            area_id = strtol(argv[++index], 0, 10);
+            area_was_given = 1;
         } else {
             print_usage();
             return 1;
         }
     }
 
+    if (area_was_given && (area_id < 1 || area_id > AREA_ID_MAX || port_name == 0)) {
+        fprintf(stderr, "--area harus 1 sampai %d dan hanya dipakai bersama --port.\n", AREA_ID_MAX);
+        return 1;
+    }
+
     if (stats_path != 0 && port_name == 0 && replay_path == 0) {
         run_stats_mode(stats_path);
     } else if ((port_name != 0) != (replay_path != 0) && output_path != 0 && stats_path == 0) {
-        run_capture_mode(port_name, replay_path, output_path, duration_seconds);
+        run_capture_mode(port_name, replay_path, output_path, duration_seconds, (int)area_id);
     } else {
         print_usage();
         return 1;
